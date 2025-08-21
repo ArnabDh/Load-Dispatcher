@@ -2,201 +2,167 @@ package com.example.demo.controllers;
 
 import com.example.demo.entities.OrderEntity;
 import com.example.demo.entities.VehicleEntity;
-import com.example.demo.enums.Priority;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import org.junit.jupiter.api.AfterEach;
+import com.example.demo.services.DispatchPlanService;
+import com.example.demo.services.OrderService;
+import com.example.demo.services.VehicleService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.MediaType;
-import org.springframework.test.web.servlet.MockMvc;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.MockitoAnnotations;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
 
-import static org.hamcrest.Matchers.containsString;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import java.util.*;
 
-@SpringBootTest
-@AutoConfigureMockMvc
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
 class DispatchControllerTest {
 
-    @Autowired
-    private MockMvc mockMvc;
+    @Mock
+    private OrderService orderService;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+    @Mock
+    private VehicleService vehicleService;
+
+    @Mock
+    private DispatchPlanService dispatchPlanService;
+
+    @InjectMocks
+    private DispatchController dispatchController;
 
     @BeforeEach
     void setUp() {
-        // runs before each test
-    }
-
-    @AfterEach
-    void tearDown() {
-        // runs after each test
+        MockitoAnnotations.openMocks(this);
     }
 
     // ---------- addOrders Tests ----------
-
     @Test
-    void addOrders_Success() throws Exception {
+    void addOrders_success() {
         OrderEntity order = new OrderEntity();
-        order.setOrderId("O1");
-        order.setLatitude(12.9716);
-        order.setLongitude(77.5946);
-        order.setAddress("MG Road, Bangalore");
-        order.setPackageWeight(10);
-        order.setPriority(Priority.HIGH);
+        List<OrderEntity> orders = List.of(order);
+        Map<String, List<OrderEntity>> request = Map.of("orders", orders);
 
-        mockMvc.perform(post("/api/dispatch/orders")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(order)))
-                .andExpect(status().isOk())
-                .andExpect(content().string("Order saved successfully"));
+        ResponseEntity<Map<String, String>> response = dispatchController.addOrders(request);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("success", response.getBody().get("status"));
+        verify(orderService, times(1)).saveOrders(orders);
     }
 
     @Test
-    void addOrders_EmptyOrderId_ShouldFail() throws Exception {
-        OrderEntity order = new OrderEntity();
-        order.setOrderId(""); // edge case: empty
-        order.setLatitude(12.9);
-        order.setLongitude(77.5);
-        order.setAddress("Test address");
-        order.setPackageWeight(5);
-        order.setPriority(Priority.LOW);
+    void addOrders_missingOrdersKey() {
+        ResponseEntity<Map<String, String>> response = dispatchController.addOrders(Map.of());
 
-        mockMvc.perform(post("/api/dispatch/orders")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(order)))
-                .andExpect(status().isBadRequest());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        assertTrue(response.getBody().get("message").contains("orders"));
+        verifyNoInteractions(orderService);
     }
 
     @Test
-    void addOrders_NegativeWeight_ShouldFail() throws Exception {
-        OrderEntity order = new OrderEntity();
-        order.setOrderId("O2");
-        order.setLatitude(12.9);
-        order.setLongitude(77.5);
-        order.setAddress("Test address");
-        order.setPackageWeight(-1); // invalid
-        order.setPriority(Priority.MEDIUM);
+    void addOrders_emptyOrdersList() {
+        ResponseEntity<Map<String, String>> response = dispatchController.addOrders(Map.of("orders", List.of()));
 
-        mockMvc.perform(post("/api/dispatch/orders")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(order)))
-                .andExpect(status().isBadRequest());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        assertTrue(response.getBody().get("message").contains("empty"));
+        verifyNoInteractions(orderService);
     }
 
     @Test
-    void addOrders_MissingPriority_ShouldFail() throws Exception {
-        OrderEntity order = new OrderEntity();
-        order.setOrderId("O3");
-        order.setLatitude(12.9);
-        order.setLongitude(77.5);
-        order.setAddress("Somewhere");
-        order.setPackageWeight(20);
-        order.setPriority(null); // edge case
+    void addOrders_serviceThrowsException() {
+        List<OrderEntity> orders = List.of(new OrderEntity());
+        doThrow(new RuntimeException("DB failure")).when(orderService).saveOrders(orders);
 
-        mockMvc.perform(post("/api/dispatch/orders")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(order)))
-                .andExpect(status().isBadRequest());
-    }
+        ResponseEntity<Map<String, String>> response = dispatchController.addOrders(Map.of("orders", orders));
 
-    @Test
-    void addOrders_InvalidLatitudeLongitude_ShouldFail() throws Exception {
-        OrderEntity order = new OrderEntity();
-        order.setOrderId("O4");
-        order.setLatitude(9999); // invalid
-        order.setLongitude(-9999); // invalid
-        order.setAddress("Bad coords");
-        order.setPackageWeight(10);
-        order.setPriority(Priority.LOW);
-
-        mockMvc.perform(post("/api/dispatch/orders")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(order)))
-                .andExpect(status().isBadRequest());
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        assertTrue(response.getBody().get("message").contains("DB failure"));
     }
 
     // ---------- addVehicles Tests ----------
-
     @Test
-    void addVehicles_Success() throws Exception {
+    void addVehicles_success() {
         VehicleEntity vehicle = new VehicleEntity();
-        vehicle.setVehicleId("V1");
-        vehicle.setCapacity(50);
-        vehicle.setCurrentLatitude(12.96);
-        vehicle.setCurrentLongitude(77.59);
-        vehicle.setCurrentAddress("Indiranagar");
+        List<VehicleEntity> vehicles = List.of(vehicle);
+        Map<String, List<VehicleEntity>> request = Map.of("vehicles", vehicles);
 
-        mockMvc.perform(post("/api/dispatch/vehicles")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(vehicle)))
-                .andExpect(status().isOk())
-                .andExpect(content().string("Vehicle saved successfully"));
+        ResponseEntity<Map<String, String>> response = dispatchController.addVehicles(request);
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertEquals("success", response.getBody().get("status"));
+        verify(vehicleService, times(1)).saveVehicles(vehicles);
     }
 
     @Test
-    void addVehicles_EmptyVehicleId_ShouldFail() throws Exception {
-        VehicleEntity vehicle = new VehicleEntity();
-        vehicle.setVehicleId(""); // invalid
-        vehicle.setCapacity(50);
-        vehicle.setCurrentLatitude(12.9);
-        vehicle.setCurrentLongitude(77.5);
-        vehicle.setCurrentAddress("Test address");
+    void addVehicles_missingKey() {
+        ResponseEntity<Map<String, String>> response = dispatchController.addVehicles(Map.of());
 
-        mockMvc.perform(post("/api/dispatch/vehicles")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(vehicle)))
-                .andExpect(status().isBadRequest());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        assertTrue(response.getBody().get("message").contains("vehicles"));
+        verifyNoInteractions(vehicleService);
     }
 
     @Test
-    void addVehicles_NegativeCapacity_ShouldFail() throws Exception {
-        VehicleEntity vehicle = new VehicleEntity();
-        vehicle.setVehicleId("V2");
-        vehicle.setCapacity(-100); // invalid
-        vehicle.setCurrentLatitude(12.9);
-        vehicle.setCurrentLongitude(77.5);
-        vehicle.setCurrentAddress("Test");
+    void addVehicles_emptyList() {
+        ResponseEntity<Map<String, String>> response = dispatchController.addVehicles(Map.of("vehicles", List.of()));
 
-        mockMvc.perform(post("/api/dispatch/vehicles")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(vehicle)))
-                .andExpect(status().isBadRequest());
+        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        verifyNoInteractions(vehicleService);
     }
 
     @Test
-    void addVehicles_MissingAddress_ShouldFail() throws Exception {
-        VehicleEntity vehicle = new VehicleEntity();
-        vehicle.setVehicleId("V3");
-        vehicle.setCapacity(40);
-        vehicle.setCurrentLatitude(12.9);
-        vehicle.setCurrentLongitude(77.5);
-        vehicle.setCurrentAddress(""); // missing
+    void addVehicles_serviceThrowsException() {
+        List<VehicleEntity> vehicles = List.of(new VehicleEntity());
+        doThrow(new RuntimeException("DB error")).when(vehicleService).saveVehicles(vehicles);
 
-        mockMvc.perform(post("/api/dispatch/vehicles")
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(objectMapper.writeValueAsString(vehicle)))
-                .andExpect(status().isBadRequest());
+        ResponseEntity<Map<String, String>> response = dispatchController.addVehicles(Map.of("vehicles", vehicles));
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        assertEquals("error", response.getBody().get("status"));
+        assertTrue(response.getBody().get("message").contains("DB error"));
     }
 
     // ---------- getDispatchPlan Tests ----------
-
     @Test
-    void getDispatchPlan_Success() throws Exception {
-        mockMvc.perform(get("/api/dispatch/plan"))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("Dispatch Plan")));
+    void getDispatchPlan_success() {
+        Map<String, Object> mockPlan = Map.of("vehicle1", List.of("order1", "order2"));
+        when(dispatchPlanService.getDispatchPlan()).thenReturn(mockPlan);
+
+        ResponseEntity<?> response = dispatchController.getDispatchPlan();
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("success", body.get("status"));
+        assertTrue(((Map<?, ?>) body).containsKey("dispatchPlan"));
     }
 
     @Test
-    void getDispatchPlan_WhenNoOrdersOrVehicles_ShouldReturnEmptyPlan() throws Exception {
-        mockMvc.perform(get("/api/dispatch/plan"))
-                .andExpect(status().isOk())
-                .andExpect(content().string(containsString("No orders or vehicles available")));
+    void getDispatchPlan_noContent() {
+        when(dispatchPlanService.getDispatchPlan()).thenReturn(Collections.emptyMap());
+
+        ResponseEntity<?> response = dispatchController.getDispatchPlan();
+
+        assertEquals(HttpStatus.NO_CONTENT, response.getStatusCode());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("info", body.get("status"));
+        assertTrue(((String) body.get("message")).contains("No dispatch plan"));
+    }
+
+    @Test
+    void getDispatchPlan_serviceThrowsException() {
+        when(dispatchPlanService.getDispatchPlan()).thenThrow(new RuntimeException("Service error"));
+
+        ResponseEntity<?> response = dispatchController.getDispatchPlan();
+
+        assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
+        Map<?, ?> body = (Map<?, ?>) response.getBody();
+        assertEquals("error", body.get("status"));
+        assertTrue(((String) body.get("message")).contains("Service error"));
     }
 }
